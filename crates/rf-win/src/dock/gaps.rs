@@ -42,7 +42,7 @@ use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, GetStockObject, HBRUSH};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::GetCurrentProcessId;
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GWL_EXSTYLE, GetForegroundWindow, GetQueueStatus, QS_MOUSEBUTTON, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST,
     IDC_ARROW, IsWindowVisible, LWA_ALPHA,
     LoadCursorW, RegisterClassExW, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_NOZORDER,
     SetLayeredWindowAttributes, SetWindowLongPtrW, SetWindowPos, ShowWindow, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MOUSEACTIVATE, WM_NCDESTROY,
@@ -235,6 +235,13 @@ static PRESSED_HERE: AtomicBool = AtomicBool::new(false);
 /// Looks at the mouse buttons and lets the pointer through the gap windows, or not ([`hold_next`]). On the UI thread, a few times a
 /// second while the setting is on; a look with no button down and nothing to undo asks Windows for the three buttons and no more.
 pub fn follow_buttons() {
+    // A press or a release that has happened but whose message this thread has not taken yet: the buttons' state already says it,
+    // the gap does not know it yet. Looked at then, a release between a gap's press and its release message took the press back,
+    // and the release that came a moment later was nobody's: the click was lost (logged: the look 1 ms before the gap's release, about
+    // one click in five with a click held 40 ms). The next look comes after the messages have been taken.
+    if button_news_waiting() {
+        return;
+    }
     let down = any_button_down();
     if !down {
         PRESSED_HERE.store(false, Ordering::Relaxed);
@@ -252,6 +259,13 @@ pub fn follow_buttons() {
             set_through(w.hwnd, now == Hold::Through);
         }
     }
+}
+
+/// Whether a mouse button's message is waiting in this thread's queue. Only asks: nothing is taken or served.
+fn button_news_waiting() -> bool {
+    // SAFETY: a plain read of this thread's queue state
+    let status = unsafe { GetQueueStatus(QS_MOUSEBUTTON) };
+    (status >> 16) & QS_MOUSEBUTTON.0 != 0
 }
 
 /// The gaps let the pointer through from now until no button is down, as for a drag: for a button that went down on a gap and is
